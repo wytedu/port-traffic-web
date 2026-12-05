@@ -5,6 +5,7 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
 INSTALL_DIR="/opt/port-traffic-dashboard"
 SERVICE_NAME="port-traffic-dashboard"
 TRAFFIC_DIR="/etc/port-traffic-dog"
+REPO_URL="https://raw.githubusercontent.com/wytedu/port-traffic-web/main"
 
 if [ "$EUID" -ne 0 ]; then
     echo -e "${RED}Root လိုအပ်ပါတယ်${NC}"; exit 1
@@ -14,9 +15,8 @@ echo -e "${GREEN}=== Port Traffic Dashboard Installer ===${NC}"
 
 # 1. Dependencies
 echo -e "${YELLOW}[1/7] System packages စစ်ဆေးခြင်း...${NC}"
-if ! command -v python3 >/dev/null 2>&1; then
-    apt update -qq && apt install -y python3 python3-pip python3-venv
-fi
+apt update -qq
+apt install -y python3 python3-pip python3-venv wget
 if ! command -v nft >/dev/null 2>&1; then
     apt install -y nftables
 fi
@@ -45,11 +45,17 @@ nft add chain inet port_traffic_monitor input '{ type filter hook input priority
 nft add chain inet port_traffic_monitor output '{ type filter hook output priority 0; }' 2>/dev/null || true
 nft add chain inet port_traffic_monitor forward '{ type filter hook forward priority 0; }' 2>/dev/null || true
 
-# 4. Copy Web Files
-echo -e "${YELLOW}[4/7] Web Files များ ကူးယူခြင်း...${NC}"
-mkdir -p "$INSTALL_DIR"
-cp -r app.py config.py database.py traffic_reader.py \
-      templates static requirements.txt "$INSTALL_DIR/"
+# 4. Download Web Files from GitHub
+echo -e "${YELLOW}[4/7] Web Files များကို ဒေါင်းလုဒ်ဆွဲခြင်း...${NC}"
+mkdir -p "$INSTALL_DIR/templates" "$INSTALL_DIR/static"
+wget -qO "$INSTALL_DIR/app.py" "$REPO_URL/app.py"
+wget -qO "$INSTALL_DIR/config.py" "$REPO_URL/config.py"
+wget -qO "$INSTALL_DIR/database.py" "$REPO_URL/database.py"
+wget -qO "$INSTALL_DIR/traffic_reader.py" "$REPO_URL/traffic_reader.py"
+wget -qO "$INSTALL_DIR/requirements.txt" "$REPO_URL/requirements.txt"
+wget -qO "$INSTALL_DIR/templates/index.html" "$REPO_URL/templates/index.html"
+wget -qO "$INSTALL_DIR/static/app.js" "$REPO_URL/static/app.js"
+wget -qO "$INSTALL_DIR/static/style.css" "$REPO_URL/static/style.css"
 
 # 5. Python venv & Web Setup
 echo -e "${YELLOW}[5/7] Python venv တည်ဆောက်ခြင်း...${NC}"
@@ -106,4 +112,4 @@ PORT=$(grep DASHBOARD_PORT "$INSTALL_DIR/.env" | cut -d= -f2 | tr -d '"')
 echo
 echo -e "${GREEN}✓ Dashboard: http://$IP:$PORT${NC}"
 echo -e "${GREEN}✓ User: admin / Pass: changeme123${NC}"
-echo -e "${GREEN}✓ အားလုံး အဆင်သင့် ဖြစ်ပါပြီ။ (မူရင်း Script ကို နောက်ကွယ်မှ အလိုအလျောက် Run ပေးသွားပါမည်)${NC}"
+echo -e "${GREEN}✓ အားလုံး အဆင်သင့် ဖြစ်ပါပြီ။${NC}"

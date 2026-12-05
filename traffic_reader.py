@@ -180,45 +180,54 @@ def load_save_config(cfg):
 def set_port_bandwidth(port, rate):
     cfg = load_config()
     if port not in cfg["ports"]:
-        return
+        return False, "Port not found in config"
     
+    # Interface ကို ရှာခြင်း
+    dev = subprocess.run("ip route get 1 | awk '{print $5; exit}'", shell=True, capture_output=True, text=True).stdout.strip()
+    if not dev:
+        dev = "eth0"
+
+    rule_id = cfg["ports"][port].get("rule_id", 1000)
+    tc_class = format(int(rule_id), 'x')
+
     if rate == "unlimited" or rate == "0":
         cfg["ports"][port]["bandwidth_limit"] = {"enabled": False, "rate": "unlimited"}
-        rule_id = cfg["ports"][port].get("rule_id", port)
-        dev = subprocess.run("ip route get 1 | awk '{print $5; exit}'", shell=True, capture_output=True, text=True).stdout.strip()
-        run_cmd(f"tc class del dev {dev} parent 1: classid 1:{format(int(rule_id), 'x')} 2>/dev/null || true")
-    else:
-        cfg["ports"][port]["bandwidth_limit"] = {"enabled": True, "rate": rate}
-        lower = rate.lower()
-        if "kbps" in lower: tc_rate = lower.replace("kbps", "kbit")
-        elif "mbps" in lower: tc_rate = lower.replace("mbps", "mbit")
-        elif "gbps" in lower: tc_rate = lower.replace("gbps", "gbit")
-        else: return
-        
-        rule_id = cfg["ports"][port].get("rule_id", port)
-        dev = subprocess.run("ip route get 1 | awk '{print $5; exit}'", shell=True, capture_output=True, text=True).stdout.strip()
-        
-        run_cmd(f"tc qdisc add dev {dev} root handle 1: htb default 9999 2>/dev/null || true")
-        run_cmd(f"tc class del dev {dev} parent 1: classid 1:{format(int(rule_id), 'x')} 2>/dev/null || true")
-        run_cmd(f"tc class add dev {dev} parent 1: classid 1:{format(int(rule_id), 'x')} htb rate {tc_rate}")
-        
-        if port != "00":
-            ports_list = port.split(",")
-            for p in ports_list:
-                if "-" in p:
-                    start, end = p.split("-")
-                    run_cmd(f"tc filter add dev {dev} protocol ip parent 1:0 prio 1 u32 match ip dport {start} 0xffff flowid 1:{format(int(rule_id), 'x')} 2>/dev/null || true")
-                    run_cmd(f"tc filter add dev {dev} protocol ip parent 1:0 prio 1 u32 match ip sport {start} 0xffff flowid 1:{format(int(rule_id), 'x')} 2>/dev/null || true")
-                else:
-                    run_cmd(f"tc filter add dev {dev} protocol ip parent 1:0 prio 1 u32 match ip dport {p} 0xffff flowid 1:{format(int(rule_id), 'x')} 2>/dev/null || true")
-                    run_cmd(f"tc filter add dev {dev} protocol ip parent 1:0 prio 1 u32 match ip sport {p} 0xffff flowid 1:{format(int(rule_id), 'x')} 2>/dev/null || true")
-                    
+        subprocess.run(f"tc class del dev {dev} parent 1: classid 1:{tc_class}", shell=True, stderr=subprocess.DEVNULL)
+        load_save_config(cfg)
+        return True, "Bandwidth limit removed"
+    
+    lower = rate.lower()
+    if "kbps" in lower: tc_rate = lower.replace("kbps", "kbit")
+    elif "mbps" in lower: tc_rate = lower.replace("mbps", "mbit")
+    elif "gbps" in lower: tc_rate = lower.replace("gbps", "gbit")
+    else: return False, "Invalid rate format"
+
+    # 1. qdisc အခြေခံ ဆောက်ခြင်း (ရှိပြီးသားဆိုရင် ကျော်သွားမယ်)
+    subprocess.run(f"tc qdisc add dev {dev} root handle 1: htb default 9999", shell=True, stderr=subprocess.DEVNULL)
+    # 2. Default Class ဆောက်ခြင်း (ကျန်တဲ့ traffic တွေ ပုံမှန်အမြန်နှုန်းရဖို့)
+    subprocess.run(f"tc class add dev {dev} parent 1: classid 1:9999 htb rate 1000mbit", shell=True, stderr=subprocess.DEVNULL)
+    
+    # 3. ကိုယ့် Port အတွက် Class ဆောက်ခြင်း
+    r = subprocess.run(f"tc class replace dev {dev} parent 1: classid 1:{tc_class} htb rate {tc_rate}", shell=True, capture_output=True, text=True)
+    if r.returncode != 0:
+        return False, f"TC Class Error: {r.stderr}"
+
+    # 4. Filter သတ်မှတ်ခြင်း (IPv4 နဲ့ IPv6 ပါ ထည့်ထားတယ်)
+    ports_list = port.split(",")
+    for p in ports_list:
+        subprocess.run(f"tc filter add dev {dev} protocol ip parent 1:0 prio 1 u32 match ip dport {p} 0xffff flowid 1:{tc_class}", shell=True)
+        subprocess.run(f"tc filter add dev {dev} protocol ip parent 1:0 prio 1 u32 match ip sport {p} 0xffff flowid 1:{tc_class}", shell=True)
+        subprocess.run(f"tc filter add dev {dev} protocol ipv6 parent 1:0 prio 1 u32 match ip6 dport {p} 0xffff flowid 1:{tc_class}", shell=True)
+        subprocess.run(f"tc filter add dev {dev} protocol ipv6 parent 1:0 prio 1 u32 match ip6 sport {p} 0xffff flowid 1:{tc_class}", shell=True)
+
+    cfg["ports"][port]["bandwidth_limit"] = {"enabled": True, "rate": rate}
     load_save_config(cfg)
+    return True, f"Limit set to {rate}"
 
 def set_port_quota(port, quota):
     cfg = load_config()
     if port not in cfg["ports"]:
-        return
+        return False, "Port not found"
     
     if quota == "unlimited" or quota == "0":
         cfg["ports"][port]["quota"]["monthly_limit"] = "unlimited"
@@ -233,6 +242,7 @@ def set_port_quota(port, quota):
         run_cmd(f"nft add rule inet port_traffic_monitor output udp sport {port} quota over {quota_bytes} bytes drop 2>/dev/null || true")
         
     load_save_config(cfg)
+    return True, "Quota updated"
 
 def add_port_direct(port_str, billing_mode):
     import time

@@ -66,33 +66,21 @@ def api_remove_port():
 @requires_auth
 def api_set_bandwidth(port):
     rate = request.json.get("rate", "0")
-    try:
-        if rate == "0" or rate.lower() == "unlimited":
-            traffic_reader.set_port_bandwidth(port, "unlimited")
-            return jsonify({"status": "success", "msg": "Bandwidth limit removed"})
-        else:
-            if not re.match(r'^[0-9]+(kbps|mbps|gbps)$', rate, re.IGNORECASE):
-                return jsonify({"status": "error", "msg": "Invalid format. Use e.g. 100Mbps"}), 400
-            traffic_reader.set_port_bandwidth(port, rate)
-            return jsonify({"status": "success", "msg": f"Limit set to {rate}"})
-    except Exception as e:
-        return jsonify({"status": "error", "msg": str(e)}), 500
+    success, msg = traffic_reader.set_port_bandwidth(port, rate)
+    if success:
+        return jsonify({"status": "success", "msg": msg})
+    else:
+        return jsonify({"status": "error", "msg": msg}), 400
 
 @app.route("/api/port/<port>/quota", methods=["POST"])
 @requires_auth
 def api_set_quota(port):
     quota = request.json.get("quota", "unlimited")
-    try:
-        if quota == "0" or quota.lower() == "unlimited":
-            traffic_reader.set_port_quota(port, "unlimited")
-            return jsonify({"status": "success", "msg": "Quota removed"})
-        else:
-            if not re.match(r'^[0-9]+(mb|gb|tb|m|g|t)$', quota, re.IGNORECASE):
-                return jsonify({"status": "error", "msg": "Invalid format. Use e.g. 50GB"}), 400
-            traffic_reader.set_port_quota(port, quota)
-            return jsonify({"status": "success", "msg": f"Quota set to {quota}"})
-    except Exception as e:
-        return jsonify({"status": "error", "msg": str(e)}), 500
+    success, msg = traffic_reader.set_port_quota(port, quota)
+    if success:
+        return jsonify({"status": "success", "msg": msg})
+    else:
+        return jsonify({"status": "error", "msg": msg}), 400
 
 def snapshot_loop():
     while True:

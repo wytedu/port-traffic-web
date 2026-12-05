@@ -1,4 +1,3 @@
-cd /root/port-traffic-web
-git add install.sh
-git commit -m "Update: Full standalone automated installer"
-git push origin main
+wget https://raw.githubusercontent.com/wytedu/port-traffic-web/main/install.sh
+chmod +x install.sh
+sudo bash install.sh
